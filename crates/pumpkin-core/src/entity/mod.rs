@@ -1143,15 +1143,30 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         {
             metadata.merge(mob_metadata);
         }
+        let (position, pitch, yaw, head_yaw, body_yaw) = self
+            .get_mob()
+            .and_then(mob::Mob::mob_bedrock_sleep_transform)
+            .map_or_else(
+                || {
+                    (
+                        self.bedrock_pos(),
+                        entity.pitch.load(),
+                        entity.yaw.load(),
+                        entity.head_yaw.load(),
+                        entity.body_yaw.load(),
+                    )
+                },
+                |(position, head_yaw)| (position, 0.0, 0.0, head_yaw, 0.0),
+            );
         let packet = CAddActor {
             target_actor_id: VarLong(runtime_id as i64),
             target_runtime_id: VarULong(runtime_id),
             actor_type: identifier.to_string(),
-            position: self.bedrock_pos().to_f32_lossy(),
+            position: position.to_f32_lossy(),
             velocity: entity.velocity.load().to_f32_lossy(),
-            rotation: Vector2::new(entity.pitch.load(), entity.yaw.load()),
-            y_head_rotation: entity.head_yaw.load(),
-            y_body_rotation: entity.body_yaw.load(),
+            rotation: Vector2::new(pitch, yaw),
+            y_head_rotation: head_yaw,
+            y_body_rotation: body_yaw,
             attributes_list: Vec::new(),
             actor_data: metadata,
             synced_properties: self

@@ -24,6 +24,7 @@ use pumpkin_protocol::bedrock::{
 use pumpkin_protocol::codec::var_int::VarInt;
 use pumpkin_protocol::java::client::play::CMerchantOffers;
 use pumpkin_util::math::position::BlockPos;
+use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::text::TextComponent;
 
 use crate::entity::ageable::{AgeableData, AgeableMob};
@@ -1796,6 +1797,10 @@ impl Mob for VillagerEntity {
 
     fn mob_bedrock_identifier(&self) -> Option<&'static str> {
         Some("minecraft:villager_v2")
+    }
+
+    fn mob_bedrock_sleep_transform(&self) -> Option<(Vector3<f64>, f32)> {
+        self.bedrock_sleep_transform()
     }
 
     fn mob_metadata(&self) -> Option<crate::entity::mob::MobMetadata> {

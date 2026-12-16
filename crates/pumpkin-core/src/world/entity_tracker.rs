@@ -12,6 +12,7 @@ use pumpkin_data::entity::EntityType;
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_protocol::bedrock::client::CSetActorMotion;
 use pumpkin_protocol::bedrock::client::level_event::CVibrationSignal;
+use pumpkin_protocol::bedrock::client::move_actor_absolute::CMoveActorAbsolute;
 use pumpkin_protocol::bedrock::client::move_actor_delta::{
     CMoveActorDelta, MOVE_ACTOR_DELTA_FLAG_HAS_HEAD_YAW, MOVE_ACTOR_DELTA_FLAG_HAS_PITCH,
     MOVE_ACTOR_DELTA_FLAG_HAS_X, MOVE_ACTOR_DELTA_FLAG_HAS_Y, MOVE_ACTOR_DELTA_FLAG_HAS_YAW,
@@ -605,12 +606,23 @@ impl TrackedEntity {
 
     /// Bedrock -> every tick, only changed fields.
     fn send_bedrock_move(&self, entity: &Entity, world: &World) {
-        let pos = self.entity.bedrock_pos();
-        let rot = [
-            pack_degrees(entity.pitch.load()),
-            pack_degrees(entity.yaw.load()),
-            pack_degrees(entity.head_yaw.load()),
-        ];
+        let sleeping = self
+            .entity
+            .get_mob()
+            .and_then(crate::entity::mob::Mob::mob_bedrock_sleep_transform);
+        let (pos, rot) = sleeping.map_or_else(
+            || {
+                (
+                    self.entity.bedrock_pos(),
+                    [
+                        pack_degrees(entity.pitch.load()),
+                        pack_degrees(entity.yaw.load()),
+                        pack_degrees(entity.head_yaw.load()),
+                    ],
+                )
+            },
+            |(position, head_yaw)| (position, [0, 0, pack_degrees(head_yaw)]),
+        );
         let last_pos = self.bedrock_pos.load();
         let last_rot = self.bedrock_rot.load();
 
@@ -654,7 +666,27 @@ impl TrackedEntity {
         if !self.has_bedrock_watchers() {
             return;
         }
-        if entity.on_ground.load(Relaxed) {
+        let on_ground = entity.on_ground.load(Relaxed);
+        if sleeping.is_some() {
+            self.send_to_tracking_players_bedrock(
+                &CMoveActorAbsolute {
+                    actor_runtime_id: VarULong(self.entity_id as u64),
+                    header: if on_ground {
+                        CMoveActorAbsolute::FLAG_ON_GROUND
+                    } else {
+                        0
+                    },
+                    position: pos.to_f32_lossy(),
+                    rotation_x: rot[0],
+                    rotation_y: rot[1],
+                    rotation_y_head: rot[2],
+                },
+                world,
+            );
+            return;
+        }
+
+        if on_ground {
             flags |= MOVE_ACTOR_DELTA_FLAG_ON_GROUND;
         }
         self.send_to_tracking_players_bedrock(

@@ -2212,6 +2212,11 @@ pub trait Mob: EntityBase + Send + Sync {
         None
     }
 
+    /// Bedrock position and head yaw for a sleeping mob that needs a pose offset.
+    fn mob_bedrock_sleep_transform(&self) -> Option<(Vector3<f64>, f32)> {
+        None
+    }
+
     /// Unified mob metadata abstraction. When implemented, both Java and Bedrock
     /// spawn metadata are generated automatically.
     fn mob_metadata(&self) -> Option<MobMetadata> {
