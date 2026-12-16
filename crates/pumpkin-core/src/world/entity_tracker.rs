@@ -604,6 +604,50 @@ impl TrackedEntity {
         }
     }
 
+    /// Publish the aligned position before the sleeping flag starts the animation.
+    pub(crate) fn snap_bedrock_sleep_transform(&self, world: &World) {
+        let Some((position, head_yaw)) = self
+            .entity
+            .get_mob()
+            .and_then(crate::entity::mob::Mob::mob_bedrock_sleep_transform)
+        else {
+            return;
+        };
+        let rotation = [0, 0, pack_degrees(head_yaw)];
+        self.bedrock_pos.store(position);
+        self.bedrock_rot.store(rotation);
+        if self.has_bedrock_watchers() {
+            self.send_bedrock_sleep_move(world, position, rotation[2], true);
+        }
+    }
+
+    fn send_bedrock_sleep_move(
+        &self,
+        world: &World,
+        position: Vector3<f64>,
+        head_yaw: u8,
+        snap: bool,
+    ) {
+        let mut header = 0;
+        if self.entity.get_entity().on_ground.load(Relaxed) {
+            header |= CMoveActorAbsolute::FLAG_ON_GROUND;
+        }
+        if snap {
+            header |= CMoveActorAbsolute::FLAG_TELEPORT;
+        }
+        self.send_to_tracking_players_bedrock(
+            &CMoveActorAbsolute {
+                actor_runtime_id: VarULong(self.entity_id as u64),
+                header,
+                position: position.to_f32_lossy(),
+                rotation_x: 0,
+                rotation_y: 0,
+                rotation_y_head: head_yaw,
+            },
+            world,
+        );
+    }
+
     /// Bedrock -> every tick, only changed fields.
     fn send_bedrock_move(&self, entity: &Entity, world: &World) {
         let sleeping = self
@@ -666,27 +710,12 @@ impl TrackedEntity {
         if !self.has_bedrock_watchers() {
             return;
         }
-        let on_ground = entity.on_ground.load(Relaxed);
         if sleeping.is_some() {
-            self.send_to_tracking_players_bedrock(
-                &CMoveActorAbsolute {
-                    actor_runtime_id: VarULong(self.entity_id as u64),
-                    header: if on_ground {
-                        CMoveActorAbsolute::FLAG_ON_GROUND
-                    } else {
-                        0
-                    },
-                    position: pos.to_f32_lossy(),
-                    rotation_x: rot[0],
-                    rotation_y: rot[1],
-                    rotation_y_head: rot[2],
-                },
-                world,
-            );
+            self.send_bedrock_sleep_move(world, pos, rot[2], false);
             return;
         }
 
-        if on_ground {
+        if entity.on_ground.load(Relaxed) {
             flags |= MOVE_ACTOR_DELTA_FLAG_ON_GROUND;
         }
         self.send_to_tracking_players_bedrock(

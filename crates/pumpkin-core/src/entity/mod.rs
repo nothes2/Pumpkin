@@ -5270,6 +5270,12 @@ impl Entity {
         let mut metadata = SyncedActorDataList::new();
         metadata.set(entity_data_key::FLAGS_TWO, MetadataValue::Int64(flags));
         self.add_bedrock_sleep_metadata(&mut metadata, bed_pos);
+        if bed_pos.is_some() {
+            let world = self.world.load();
+            if let Some(tracked) = world.entity_tracker.get_tracked_entity(self.entity_id) {
+                tracked.snap_bedrock_sleep_transform(&world);
+            }
+        }
         self.send_bedrock_actor_data(&metadata);
     }
 

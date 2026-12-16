@@ -56,9 +56,9 @@ impl VillagerEntity {
         let facing = WhiteBedLikeProperties::from_state_id(state.id).facing;
         // Bedrock's villager sleep animation anchors halfway down the bed and uses head yaw.
         let direction = facing.to_block_direction().to_offset();
-        let position = entity.pos.load().add_raw(
+        let position = bed_pos.to_f64().add_raw(
             -0.5 * f64::from(direction.x),
-            0.0,
+            get_sleep_height(state)? + ADJUST_HEIGHT,
             -0.5 * f64::from(direction.z),
         );
         let head_yaw = match facing {
@@ -184,6 +184,12 @@ mod tests {
             let (position, head_yaw) = villager.bedrock_sleep_transform().unwrap();
             assert_eq!(position, Vector3::new(x, 64.6875, z));
             assert_eq!(head_yaw.to_bits(), yaw.to_bits());
+            // An entity move during sleep must not displace the rendered pose.
+            villager
+                .get_entity()
+                .set_pos(position.add_raw(0.2, 0.0, 0.1));
+            let (after_move, _) = villager.bedrock_sleep_transform().unwrap();
+            assert_eq!(after_move, position);
             villager.stop_sleeping();
             assert!(villager.bedrock_sleep_transform().is_none());
         }
