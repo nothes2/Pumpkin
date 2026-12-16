@@ -20,10 +20,7 @@ const STAND_UP_HEIGHT: f64 = 0.1;
 impl VillagerEntity {
     #[must_use]
     pub fn is_sleeping(&self) -> bool {
-        self.sleeping_pos
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_some()
+        self.get_entity().sleeping_bed_pos.load().is_some()
     }
 
     pub fn start_sleeping(&self, bed_pos: BlockPos) -> bool {
@@ -43,20 +40,14 @@ impl VillagerEntity {
         self.get_entity()
             .set_synced_data(tracked_data::villager::SLEEPING_POS_ID, Some(bed_pos));
         self.get_entity().set_velocity(Vector3::default());
-        *self
-            .sleeping_pos
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(bed_pos);
+        self.get_entity().sleeping_bed_pos.store(Some(bed_pos));
+        self.get_entity().sync_bedrock_sleep();
         true
     }
 
     pub fn stop_sleeping(&self) {
         let world = self.get_entity().world.load();
-        let bed_pos = self
-            .sleeping_pos
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
+        let bed_pos = self.get_entity().sleeping_bed_pos.swap(None);
         if let Some(bed_pos) = bed_pos
             && let Some(state_id) = world.get_block_state_id_if_loaded(&bed_pos)
         {
@@ -89,6 +80,9 @@ impl VillagerEntity {
         self.get_entity().set_pos(position);
         self.get_entity()
             .set_synced_data(tracked_data::villager::SLEEPING_POS_ID, None::<BlockPos>);
+        if bed_pos.is_some() {
+            self.get_entity().sync_bedrock_sleep();
+        }
     }
 
     pub fn wake_up(&self) {
@@ -107,14 +101,7 @@ impl VillagerEntity {
 
     #[must_use]
     pub fn check_bed_exists(&self) -> bool {
-        if !self.is_sleeping() {
-            return false;
-        }
-        let Some(bed_pos) = *self
-            .sleeping_pos
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-        else {
+        let Some(bed_pos) = self.get_entity().sleeping_bed_pos.load() else {
             return false;
         };
         let world = self.get_entity().world.load();

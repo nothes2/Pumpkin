@@ -1979,6 +1979,8 @@ pub struct Entity {
     pub bedrock_flags: std::sync::atomic::AtomicI64,
     /// Stores more Bedrock-specific entity boolean flags (bit 0-63)
     pub bedrock_flags_two: std::sync::atomic::AtomicI64,
+    /// The bed occupied by a sleeping player or villager.
+    pub(super) sleeping_bed_pos: AtomicCell<Option<BlockPos>>,
     /// If true, the entity bypasses physics, collisions, and block effects (e.g. spectator, markers, display entities)
     pub no_physics: AtomicBool,
     /// Vanilla `firstTick`: true until the first base tick has run.
@@ -2293,6 +2295,7 @@ impl Entity {
             flags: std::sync::atomic::AtomicI8::new(0),
             bedrock_flags: std::sync::atomic::AtomicI64::new(0),
             bedrock_flags_two: std::sync::atomic::AtomicI64::new(0),
+            sleeping_bed_pos: AtomicCell::new(None),
             fire_immune: AtomicBool::new(false),
             fire_ticks: AtomicI32::new(-1),
             has_visual_fire: AtomicBool::new(false),
@@ -2406,6 +2409,9 @@ impl Entity {
             entity_data_key::FLAGS_TWO,
             MetadataValue::Int64(self.bedrock_flags_two.load(Ordering::Relaxed)),
         );
+        if let Some(bed_pos) = self.bedrock_sleeping_bed_pos() {
+            self.add_bedrock_sleep_metadata(&mut metadata, Some(bed_pos));
+        }
         if is_baby {
             metadata.set_flag(entity_data_key::FLAGS, entity_data_flag::BABY as u8, true);
         }
@@ -5204,6 +5210,52 @@ impl Entity {
             self.send_java_metadata_packet(&world, &packet);
         }
         self.synched_data.clear_dirty();
+    }
+
+    fn bedrock_sleeping_bed_pos(&self) -> Option<BlockPos> {
+        if self.pose.load() == EntityPose::Sleeping {
+            self.sleeping_bed_pos.load()
+        } else {
+            None
+        }
+    }
+
+    fn add_bedrock_sleep_metadata(
+        &self,
+        metadata: &mut SyncedActorDataList,
+        bed_pos: Option<BlockPos>,
+    ) {
+        const PLAYER_SLEEP_FLAG: u8 = 1;
+
+        if self.entity_type == &EntityType::PLAYER {
+            metadata.set_flag(
+                entity_data_key::PLAYER_FLAGS,
+                PLAYER_SLEEP_FLAG,
+                bed_pos.is_some(),
+            );
+        }
+        // Clear the flag on wake without sending zero coordinates, which Bedrock
+        // can interpret as a new bed position.
+        if let Some(bed_pos) = bed_pos {
+            metadata.set(
+                entity_data_key::BED_POSITION,
+                MetadataValue::ItemPos(bed_pos),
+            );
+        }
+    }
+
+    pub(super) fn sync_bedrock_sleep(&self) {
+        let bed_pos = self.bedrock_sleeping_bed_pos();
+        let mask = 1i64 << (entity_data_flag::SLEEPING - 64);
+        let flags = if bed_pos.is_some() {
+            self.bedrock_flags_two.fetch_or(mask, Relaxed) | mask
+        } else {
+            self.bedrock_flags_two.fetch_and(!mask, Relaxed) & !mask
+        };
+        let mut metadata = SyncedActorDataList::new();
+        metadata.set(entity_data_key::FLAGS_TWO, MetadataValue::Int64(flags));
+        self.add_bedrock_sleep_metadata(&mut metadata, bed_pos);
+        self.send_bedrock_actor_data(&metadata);
     }
 
     pub fn set_pose(&self, pose: EntityPose) {

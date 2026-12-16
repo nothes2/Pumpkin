@@ -712,8 +712,6 @@ pub struct Player {
     pub last_death_location: std::sync::Mutex<Option<(ResourceLocation, BlockPos)>>,
     /// The player's sleep status
     pub sleeping_since: AtomicCell<Option<u8>>,
-    /// Head position of the bed the player is currently sleeping in.
-    pub sleeping_bed_pos: AtomicCell<Option<BlockPos>>,
     /// Whether the player is ignored when calculating the percentage of sleeping players needed to skip the night.
     pub sleeping_ignored: AtomicBool,
     /// Manages the player's breath level
@@ -1121,7 +1119,6 @@ impl Player {
             respawn_point: std::sync::Mutex::new(None),
             last_death_location: std::sync::Mutex::new(None),
             sleeping_since: AtomicCell::new(None),
-            sleeping_bed_pos: AtomicCell::new(None),
             sleeping_ignored: AtomicBool::new(false),
             // We want this to be an impossible watched section so that `chunker::update_position`
             // will mark chunks as watched for a new join rather than a respawn.
@@ -2902,7 +2899,8 @@ impl Player {
         self.get_entity().set_velocity(Vector3::default());
 
         self.sleeping_since.store(Some(0));
-        self.sleeping_bed_pos.store(Some(bed_head_pos));
+        self.get_entity().sleeping_bed_pos.store(Some(bed_head_pos));
+        self.get_entity().sync_bedrock_sleep();
         self.set_stat(
             statistics::StatisticCategory::Custom,
             statistics::CustomStatistic::TimeSinceRest as i32,
@@ -2942,7 +2940,7 @@ impl Player {
 
     #[must_use]
     pub fn is_sleeping(&self) -> bool {
-        self.sleeping_bed_pos.load().is_some()
+        self.get_entity().sleeping_bed_pos.load().is_some()
     }
 
     #[must_use]
@@ -3043,7 +3041,7 @@ impl Player {
 
     pub fn wake_up(&self) {
         let world = self.world();
-        let Some(bed_pos) = self.sleeping_bed_pos.load() else {
+        let Some(bed_pos) = self.get_entity().sleeping_bed_pos.load() else {
             self.living_entity.entity.set_pose(EntityPose::Standing);
             self.sleeping_since.store(None);
             return;
@@ -3081,13 +3079,20 @@ impl Player {
         );
 
         let chunk_pos = self.living_entity.entity.chunk_pos.load();
-        world.broadcast_to_chunk(
+        self.sleeping_since.store(Some(Self::FULL_SLEEP_TICKS));
+        self.get_entity().sleeping_bed_pos.store(None);
+        self.get_entity().sync_bedrock_sleep();
+        world.broadcast_to_chunk_editioned(
             chunk_pos,
             &CEntityAnimation::new(self.entity_id().into(), Animation::LeaveBed),
+            &pumpkin_protocol::bedrock::server::animate::SAnimate {
+                action: pumpkin_protocol::bedrock::server::animate::AnimateAction::WakeUp,
+                target_actor_runtime_id: VarULong(self.entity_id() as u64),
+                data: 0.0,
+                swing_source: None,
+                hand: 0,
+            },
         );
-
-        self.sleeping_since.store(Some(Self::FULL_SLEEP_TICKS));
-        self.sleeping_bed_pos.store(None);
     }
 
     #[must_use]
