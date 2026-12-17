@@ -9490,7 +9490,12 @@ impl EntityBase for Player {
     /// Bedrock renders remote players only from `AddPlayer`, never `AddActor`.
     /// Endstone `getBaseOffset`: a player's Bedrock position is at its eyes
     fn bedrock_y_offset(&self) -> f64 {
-        f64::from(self.living_entity.entity.entity_type.eye_height)
+        const BEDROCK_SLEEP_Y_OFFSET: f64 = 0.2;
+        if self.is_sleeping() {
+            BEDROCK_SLEEP_Y_OFFSET
+        } else {
+            f64::from(self.living_entity.entity.entity_type.eye_height)
+        }
     }
 
     fn send_bedrock_spawn_packets(

@@ -203,6 +203,11 @@ impl Player {
             return ClientMoveOutcome::Ignored;
         }
 
+        // Bedrock positions can still use the standing offset while the client enters the bed.
+        if self.client.bedrock().is_some() && self.is_sleeping() {
+            return ClientMoveOutcome::Ignored;
+        }
+
         // Vanilla `absSnapRotationTo` while awaiting a teleport: look only.
         if self.is_awaiting_teleport() {
             self.apply_and_broadcast_look(requested);
