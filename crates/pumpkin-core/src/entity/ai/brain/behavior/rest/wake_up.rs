@@ -80,7 +80,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn wake_clears_the_bed_after_a_vetoed_sleeping_pose()
+    async fn vetoed_sleeping_pose_leaves_the_bed_available()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let server = server(&folder).await?;
@@ -107,9 +107,9 @@ mod tests {
             EventPriority::Normal,
             None,
         );
-        assert!(villager.start_sleeping(bed));
+        assert!(!villager.start_sleeping(bed));
         assert_eq!(villager.get_entity().pose.load(), EntityPose::Standing);
-        assert!(WhiteBedLikeProperties::from_state_id(world.get_block_state(&bed).id).occupied);
+        assert!(!WhiteBedLikeProperties::from_state_id(world.get_block_state(&bed).id).occupied);
 
         let mut brain = Brain::default();
         brain.register_memory(types::LAST_WOKEN.id());
@@ -120,7 +120,7 @@ mod tests {
         ));
         brain.tick(&world, villager.as_ref(), 42);
 
-        assert_eq!(brain.get(types::LAST_WOKEN), Some(&42));
+        assert_eq!(brain.get(types::LAST_WOKEN), None);
         assert!(!WhiteBedLikeProperties::from_state_id(world.get_block_state(&bed).id).occupied);
         server.shutdown().await;
         Ok(())

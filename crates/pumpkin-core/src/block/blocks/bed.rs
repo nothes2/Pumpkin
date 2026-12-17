@@ -268,18 +268,13 @@ impl BedBlock {
 
         // Make sure the bed is not occupied
         if bed_props.occupied {
-            // Mirror `AbstractBedBlock#kickVillagerOutOfBed()` by waking a sleeping
-            // villager from an occupied bed.
-            //
-            // PARITY BUG: wakes the first villager within the registry order inside
-            // the bounding box; even if that village is asleep in an adjacent bed.
-            let bed_box = BoundingBox::from_block(&bed_head_pos);
+            let bed_box = BoundingBox::from_block(&bed_head_pos).expand_all(1.0);
             let entities =
                 world.get_entities_of_type_at_box(&bed_box, |e| e == &EntityType::VILLAGER);
             let villager = entities
                 .iter()
                 .filter_map(|e| e.cast_any().downcast_ref::<VillagerEntity>())
-                .find(|v| v.is_sleeping());
+                .find(|v| v.is_sleeping_in(bed_head_pos));
             if let Some(villager) = villager {
                 villager.wake_up();
             } else {
@@ -377,6 +372,9 @@ impl BedBlock {
             }
         }
 
+        if !Self::try_occupy(world, block, &bed_head_pos) {
+            return BlockActionResult::SuccessServer;
+        }
         player.sleep(bed_head_pos);
         player.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::SleptInBed,
@@ -386,7 +384,6 @@ impl BedBlock {
             pumpkin_data::statistic::CustomStatistic::SleepInBed as i32,
             1,
         );
-        Self::set_occupied(true, world, block, position, state_id);
 
         BlockActionResult::SuccessServer
     }
@@ -417,6 +414,32 @@ impl BedBlock {
         }
     }
 
+    /// Claims the head before a player or villager starts sleeping.
+    pub(crate) fn try_occupy(world: &Arc<World>, block: &Block, head_pos: &BlockPos) -> bool {
+        let (head_block, head_state) = world.get_block_and_state_id(head_pos);
+        if head_block != block {
+            return false;
+        }
+        let mut props = BedProperties::from_state_id(head_state);
+        if props.part != BedPart::Head || props.occupied {
+            return false;
+        }
+        props.occupied = true;
+        if world
+            .set_block_state_if(
+                head_pos,
+                props.to_state_id(block),
+                BlockFlags::NOTIFY_LISTENERS,
+                |state| state == head_state,
+            )
+            .is_none()
+        {
+            return false;
+        }
+        Self::update_other_half_occupancy(world, block, head_pos, &props);
+        true
+    }
+
     pub fn set_occupied(
         occupied: bool,
         world: &Arc<World>,
@@ -432,20 +455,34 @@ impl BedBlock {
             BlockFlags::NOTIFY_LISTENERS,
         );
 
+        Self::update_other_half_occupancy(world, block, block_pos, &bed_props);
+    }
+
+    fn update_other_half_occupancy(
+        world: &Arc<World>,
+        block: &Block,
+        block_pos: &BlockPos,
+        bed_props: &BedProperties,
+    ) {
         let other_half_pos = if bed_props.part == BedPart::Head {
             block_pos.offset(bed_props.facing.opposite().to_offset())
         } else {
             block_pos.offset(bed_props.facing.to_offset())
         };
-        bed_props.part = if bed_props.part == BedPart::Head {
-            BedPart::Foot
-        } else {
-            BedPart::Head
-        };
-        world.set_block_state(
+        let (other_block, other_state) = world.get_block_and_state_id(&other_half_pos);
+        if other_block != block {
+            return;
+        }
+        let mut other_props = BedProperties::from_state_id(other_state);
+        if other_props.part == bed_props.part || other_props.facing != bed_props.facing {
+            return;
+        }
+        other_props.occupied = bed_props.occupied;
+        world.set_block_state_if(
             &other_half_pos,
-            bed_props.to_state_id(block),
+            other_props.to_state_id(block),
             BlockFlags::NOTIFY_LISTENERS,
+            |state| state == other_state,
         );
     }
 }

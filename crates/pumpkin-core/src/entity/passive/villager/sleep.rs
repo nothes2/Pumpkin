@@ -23,8 +23,13 @@ impl VillagerEntity {
         self.get_entity().sleeping_bed_pos.load().is_some()
     }
 
+    pub(crate) fn is_sleeping_in(&self, bed_pos: BlockPos) -> bool {
+        self.get_entity().sleeping_bed_pos.load() == Some(bed_pos)
+    }
+
     pub fn start_sleeping(&self, bed_pos: BlockPos) -> bool {
-        let world = self.get_entity().world.load();
+        let entity = self.get_entity();
+        let world = entity.world.load();
         let (block, state) = world.get_block_and_state(&bed_pos);
         if !block.has_tag(&BlockTag::MINECRAFT_BEDS) {
             return false;
@@ -33,15 +38,26 @@ impl VillagerEntity {
             return false;
         };
 
-        self.get_entity()
-            .set_pos(bed_pos.to_f64().add_raw(0.0, height + ADJUST_HEIGHT, 0.0));
-        BedBlock::set_occupied(true, &world, block, &bed_pos, state.id);
-        self.get_entity().set_pose(EntityPose::Sleeping);
-        self.get_entity()
-            .set_synced_data(tracked_data::villager::SLEEPING_POS_ID, Some(bed_pos));
-        self.get_entity().set_velocity(Vector3::default());
-        self.get_entity().sleeping_bed_pos.store(Some(bed_pos));
-        self.get_entity().sync_bedrock_sleep();
+        // The brain defers this action, so the bed can be claimed after its first check.
+        if self.is_sleeping() || WhiteBedLikeProperties::from_state_id(state.id).occupied {
+            return false;
+        }
+
+        entity.set_pose(EntityPose::Sleeping);
+        if entity.pose.load() != EntityPose::Sleeping {
+            return false;
+        }
+
+        if !BedBlock::try_occupy(&world, block, &bed_pos) {
+            entity.set_pose(EntityPose::Standing);
+            return false;
+        }
+
+        entity.set_pos(bed_pos.to_f64().add_raw(0.0, height + ADJUST_HEIGHT, 0.0));
+        entity.set_synced_data(tracked_data::villager::SLEEPING_POS_ID, Some(bed_pos));
+        entity.set_velocity(Vector3::default());
+        entity.sleeping_bed_pos.store(Some(bed_pos));
+        entity.sync_bedrock_sleep();
         true
     }
 
@@ -181,6 +197,9 @@ mod tests {
             villager.get_entity().set_rotation(37.0, -13.0);
 
             assert!(villager.start_sleeping(bed));
+            assert!(!villager.start_sleeping(bed));
+            assert!(villager.is_sleeping_in(bed));
+            assert!(!villager.is_sleeping_in(bed.east()));
             let (position, head_yaw) = villager.bedrock_sleep_transform().unwrap();
             assert_eq!(position, Vector3::new(x, 64.6875, z));
             assert_eq!(head_yaw.to_bits(), yaw.to_bits());
